@@ -1,0 +1,119 @@
+# Loan Approval Predictor Configuration
+
+# Prediction Configuration
+prediction:
+  method: "hybrid"  # Options: "ml", "realistic", "hybrid"
+  hybrid_weights:
+    ml: 0.4  # Weight for ML model prediction
+    risk: 0.6  # Weight for realistic risk assessment
+  
+# Risk Assessment Configuration
+risk_assessment:
+  # Banking industry thresholds
+  max_debt_to_income_ratio: 0.43  # 43% - CFPB recommended maximum
+  max_loan_to_income_ratio: 5.0    # 5x annual income
+  min_credit_score: 580            # Minimum for consideration
+  min_income_for_loan: 15000       # Annual minimum income
+  max_loan_amount: 1000000         # $1M maximum loan
+  
+  # Risk categories and approval rates
+  risk_categories:
+    excellent:
+      min_score: 750
+      approval_rate: 0.95
+      interest_rate_bonus: -0.5
+    good:
+      min_score: 700
+      approval_rate: 0.85
+      interest_rate_bonus: 0.0
+    fair:
+      min_score: 650
+      approval_rate: 0.65
+      interest_rate_bonus: 1.0
+    poor:
+      min_score: 600
+      approval_rate: 0.35
+      interest_rate_bonus: 2.5
+    very_poor:
+      min_score: 0
+      approval_rate: 0.15
+      interest_rate_bonus: 5.0
+
+# Data Configuration
+data:
+  raw_data_path: "data/raw/loan_data.csv"
+  processed_data_path: "data/processed/processed_data.csv"
+  test_size: 0.2
+  random_state: 42
+
+# Model Configuration
+models:
+  algorithms:
+    - "LogisticRegression"
+    - "KNeighborsClassifier"
+    - "DecisionTreeClassifier"
+    - "RandomForestClassifier"
+    - "SVC"
+  
+  hyperparameters:
+    LogisticRegression:
+      C: 1.0
+      max_iter: 1000
+      random_state: 42
+    
+    KNeighborsClassifier:
+      n_neighbors: 5
+      weights: 'uniform'
+    
+    DecisionTreeClassifier:
+      max_depth: 10
+      random_state: 42
+    
+    RandomForestClassifier:
+      n_estimators: 100
+      max_depth: 10
+      random_state: 42
+    
+    SVC:
+      C: 1.0
+      kernel: 'rbf'
+      probability: true
+      random_state: 42
+
+# Training Configuration
+training:
+  cross_validation_folds: 5
+  scoring_metric: 'f1'
+  save_best_model: true
+  model_save_path: "models/best_model.pkl"
+
+# Feature Engineering
+features:
+  numerical_features:
+    - "ApplicantIncome"
+    - "CoapplicantIncome"
+    - "LoanAmount"
+    - "Loan_Amount_Term"
+    - "Credit_History"
+  
+  categorical_features:
+    - "Gender"
+    - "Married"
+    - "Education"
+    - "Self_Employed"
+    - "Property_Area"
+    - "Dependents"
+  
+  target_column: "Loan_Status"
+
+# API Configuration
+api:
+  host: "0.0.0.0"
+  port: 8000
+  debug: false
+
+# Logging Configuration
+logging:
+  level: "INFO"
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  file: "logs/app.log"

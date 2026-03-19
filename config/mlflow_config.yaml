@@ -1,0 +1,53 @@
+# MLflow Configuration for Loan Approval Predictor
+
+# Tracking Server Configuration
+tracking:
+  uri: "http://localhost:5000"
+  host: "0.0.0.0"
+  port: 5000
+  enable_auth: false
+  
+# Database Configuration
+database:
+  backend_store_uri: "sqlite:///./mlruns/db/mlflow.db"
+  artifact_root: "./mlruns/artifacts"
+  
+# Experiment Configuration
+experiment:
+  name: "loan-approval-predictor"
+  tags:
+    project: "loan-approval-predictor"
+    team: "ml-engineering"
+    environment: "development"
+  
+# Model Registry Configuration
+registry:
+  default_stage: "Staging"
+  stages: ["None", "Staging", "Production", "Archived"]
+  
+# Logging Configuration
+logging:
+  level: "INFO"
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+# Artifact Configuration
+artifacts:
+  max_size_mb: 1024  # Maximum artifact size in MB
+  cleanup_policy: "keep_all"  # Options: keep_all, keep_last_n, delete_after_days
+  
+# Performance Configuration
+performance:
+  max_workers: 4
+  request_timeout: 30
+  connection_pool_size: 10
+  
+# Security Configuration
+security:
+  enable_cors: true
+  allowed_origins: ["http://localhost:3000", "http://localhost:8501"]
+  
+# Monitoring Configuration
+monitoring:
+  enable_metrics: true
+  metrics_port: 8080
+  health_check_interval: 30

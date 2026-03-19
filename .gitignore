@@ -1,0 +1,130 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+.env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs
+logs/
+*.log
+*.log.*
+
+# Data files (sensitive or large)
+data/
+*.csv
+*.parquet
+*.json
+*.xlsx
+*.xls
+
+# Model files (can be regenerated)
+models/
+*.pkl
+*.joblib
+*.h5
+*.model
+*.bin
+
+# MLflow
+mlruns/
+mlartifacts/
+
+# Experiments and evaluations
+experiments/
+evaluations/
+results/
+outputs/
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Cache
+.cache/
+cache/
+.mypy_cache/
+.pytest_cache/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+*.joblib
+*.model
+*.h5
+
+# Testing
+.coverage
+.pytest_cache/
+htmlcov/
+
+# Profiling
+*.prof
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Docker
+.dockerignore
+
+# Security
+*.key
+*.pem
+*.crt
+
+# Cache
+.cache/
+.mypy_cache/
+.pytest_cache/
+
+# ML specific
+dvc_cache/
+.dvc/cache/

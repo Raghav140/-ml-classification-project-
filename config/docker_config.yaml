@@ -1,0 +1,194 @@
+# Docker-specific configuration for Loan Approval Predictor
+# Optimized settings for containerized deployment
+
+# Application Settings
+app:
+  name: "Loan Approval Predictor"
+  version: "2.0.0"
+  environment: "production"
+  debug: false
+  host: "0.0.0.0"
+  port: 8000
+  workers: 4
+
+# API Settings
+api:
+  title: "Loan Approval Predictor API"
+  description: "Enterprise-grade ML-powered loan approval system"
+  version: "2.0.0"
+  docs_url: "/docs"
+  redoc_url: "/redoc"
+  openapi_url: "/openapi.json"
+  cors_origins:
+    - "http://localhost:8501"
+    - "http://127.0.0.1:8501"
+    - "http://frontend:8501"
+  max_batch_size: 1000
+  request_timeout: 30
+  enable_metrics: true
+
+# Model Settings
+model:
+  path: "/app/models/best_model.pkl"
+  fallback_path: "/app/models/loan_approval_model.pkl"
+  auto_create: true
+  cache_predictions: false
+  shap_explainer:
+    enabled: true
+    background_samples: 100
+    max_display_features: 20
+
+# Database Settings (if using database)
+database:
+  enabled: false
+  url: "sqlite:///./app.db"
+  echo: false
+  pool_size: 5
+  max_overflow: 10
+
+# Redis Settings (if using Redis)
+redis:
+  enabled: false
+  host: "redis"
+  port: 6379
+  db: 0
+  password: null
+  ssl: false
+  connection_pool_max_connections: 10
+
+# Logging Settings
+logging:
+  level: "INFO"
+  format: "json"
+  file_path: "/app/logs/application.log"
+  max_file_size: "50MB"
+  backup_count: 10
+  loggers:
+    root:
+      level: "INFO"
+      handlers: ["console", "file"]
+    uvicorn:
+      level: "INFO"
+      handlers: ["console", "file"]
+      propagate: false
+    uvicorn.error:
+      level: "INFO"
+      handlers: ["console", "file"]
+      propagate: false
+    uvicorn.access:
+      level: "INFO"
+      handlers: ["console", "file"]
+      propagate: false
+
+# Security Settings
+security:
+  secret_key: "${SECRET_KEY}"
+  algorithm: "HS256"
+  access_token_expire_minutes: 30
+  enable_https: false
+  allowed_hosts:
+    - "localhost"
+    - "127.0.0.1"
+    - "0.0.0.0"
+    - "api"
+    - "frontend"
+
+# Performance Settings
+performance:
+  enable_caching: false
+  cache_ttl: 300
+  enable_compression: true
+  compression_threshold: 1024
+  max_request_size: "10MB"
+  enable_rate_limiting: false
+  rate_limit_per_minute: 60
+
+# Monitoring Settings
+monitoring:
+  enable_health_check: true
+  health_check_interval: 30
+  enable_metrics_collection: true
+  metrics_endpoint: "/metrics"
+  enable_profiling: false
+  profiling_sample_rate: 0.1
+
+# Streamlit Settings
+streamlit:
+  server:
+    port: 8501
+    address: "0.0.0.0"
+    headless: true
+    enableCORS: false
+    enableXsrfProtection: false
+    enableWebsocketCompression: true
+    maxUploadSize: 200
+    maxMessageSize: 200
+  browser:
+    gatherUsageStats: false
+    serverAddress: "localhost"
+    serverPort: 8501
+  theme:
+    primaryColor: "#1f77b4"
+    backgroundColor: "#ffffff"
+    secondaryBackgroundColor: "#f0f2f6"
+    textColor: "#262730"
+    font: "sans serif"
+
+# Professional Dashboard Settings
+professional_dashboard:
+  enabled: true
+  port: 8502
+  features:
+    advanced_analytics: true
+    real_time_updates: true
+    export_capabilities: true
+    multi_language: false
+    dark_mode: false
+
+# Docker-specific Settings
+docker:
+  container_name: "loan-approval-predictor"
+  restart_policy: "unless-stopped"
+  network_mode: "bridge"
+  network_name: "loan-network"
+  volumes:
+    - "./models:/app/models:ro"
+    - "./config:/app/config:ro"
+    - "./logs:/app/logs"
+    - "./src:/app/src:ro"
+    - "./api:/app/api:ro"
+    - "./frontend:/app/frontend:ro"
+  ports:
+    - "8000:8000"  # API
+    - "8501:8501"  # Frontend
+    - "8502:8502"  # Professional Dashboard
+  environment:
+    - "ENVIRONMENT=production"
+    - "PYTHONUNBUFFERED=1"
+    - "PYTHONDONTWRITEBYTECODE=1"
+
+# Health Check Settings
+health_check:
+  enabled: true
+  endpoint: "/health"
+  interval: 30
+  timeout: 10
+  retries: 3
+  start_period: 60
+
+# Resource Limits
+resources:
+  limits:
+    memory: "2G"
+    cpu: "1000m"
+  requests:
+    memory: "1G"
+    cpu: "500m"
+
+# Development Settings (only used in development mode)
+development:
+  auto_reload: true
+  debug_toolbar: false
+  profiling: false
+  mock_external_services: true
+  test_data: true

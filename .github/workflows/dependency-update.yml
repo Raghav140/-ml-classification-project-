@@ -1,0 +1,519 @@
+# Dependency Update and Security Scanning Workflow
+# Automated dependency updates and vulnerability scanning
+
+name: Dependency Management
+
+on:
+  schedule:
+    # Run daily at 3 AM UTC
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      update_type:
+        description: 'Type of update'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - security
+          - minor
+          - patch
+      create_pr:
+        description: 'Create pull request'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  # =================================================================
+  # Security Vulnerability Scan
+  # =================================================================
+  
+  security-scan:
+    name: 🔒 Security Vulnerability Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install safety bandit pip-audit
+    
+    - name: 🔒 Scan for vulnerabilities
+      run: |
+        echo "🔒 Scanning requirements.txt..."
+        safety check --json --output safety-report.json || true
+        safety check
+        
+        echo "🔒 Scanning installed packages..."
+        pip-audit --format=json --output=pip-audit-report.json || true
+        pip-audit
+        
+        echo "🔒 Running bandit security scan..."
+        bandit -r src/ api/ -f json -o bandit-report.json || true
+        bandit -r src/ api/
+    
+    - name: 📊 Upload security reports
+      uses: actions/upload-artifact@v3
+      with:
+        name: security-reports
+        path: |
+          safety-report.json
+          pip-audit-report.json
+          bandit-report.json
+        retention-days: 30
+    
+    - name: 🚨 Create issue for vulnerabilities
+      if: failure()
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          
+          try {
+            const safetyReport = JSON.parse(fs.readFileSync('safety-report.json', 'utf8'));
+            const vulnerabilities = safetyReport.vulnerabilities || [];
+            
+            if (vulnerabilities.length > 0) {
+              const body = `## 🔒 Security Vulnerabilities Found\n\n` +
+                `Found ${vulnerabilities.length} security vulnerabilities in dependencies:\n\n` +
+                vulnerabilities.map(v => 
+                  `### ${v.package} (${v.installed_version})\n` +
+                  `- **Advisory**: ${v.advisory}\n` +
+                  `- **CVE**: ${v.cve || 'N/A'}\n` +
+                  `- **Severity**: ${v.vulnerability_id}\n` +
+                  `- **Fixed in**: ${v.analyzed_version}\n`
+                ).join('\n') +
+                `\n\nPlease update the dependencies to fix these vulnerabilities.`;
+              
+              github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `🔒 Security Vulnerabilities Detected - ${new Date().toISOString().split('T')[0]}`,
+                body: body,
+                labels: ['security', 'dependencies', 'high-priority']
+              });
+            }
+          } catch (error) {
+            console.log('Could not parse security report:', error.message);
+          }
+
+  # =================================================================
+  # Check for Outdated Dependencies
+  # =================================================================
+  
+  check-outdated:
+    name: 📋 Check Outdated Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pip-tools pip-review
+    
+    - name: 📋 Check outdated packages
+      run: |
+        echo "📋 Checking outdated packages..."
+        pip-review --local --interactive=false > outdated.txt || true
+        
+        # Count outdated packages
+        OUTDATED_COUNT=$(grep -c "is available" outdated.txt || echo "0")
+        echo "outdated_count=$OUTDATED_COUNT" >> $GITHUB_ENV
+        
+        echo "Found $OUTDATED_COUNT outdated packages"
+        cat outdated.txt
+    
+    - name: 📤 Upload outdated report
+      uses: actions/upload-artifact@v3
+      with:
+        name: outdated-dependencies
+        path: outdated.txt
+        retention-days: 7
+
+  # =================================================================
+  # Update Dependencies
+  # =================================================================
+  
+  update-dependencies:
+    name: 🔄 Update Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [security-scan, check-outdated]
+    if: |
+      (github.event_name == 'schedule' && needs.check-outdated.outputs.outdated_count > 0) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.create_pr == 'true')
+    
+    strategy:
+      matrix:
+        update_type: ${{ github.event.inputs.update_type || ['security', 'minor', 'patch'] }}
+        include:
+          - update_type: security
+            pip_extra_args: "--upgrade-strategy eager"
+          - update_type: minor
+            pip_extra_args: "--upgrade"
+          - update_type: patch
+            pip_extra_args: "--upgrade"
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pip-tools pip-review
+    
+    - name: 🔄 Update dependencies
+      run: |
+        echo "🔄 Updating dependencies (type: ${{ matrix.update_type }})..."
+        
+        # Create backup of original requirements
+        cp requirements.txt requirements.txt.backup
+        cp requirements-production.txt requirements-production.txt.backup
+        
+        # Update dependencies based on type
+        case "${{ matrix.update_type }}" in
+          "security")
+            echo "🔒 Updating for security fixes..."
+            pip-review --local --auto --verbose || true
+            ;;
+          "minor")
+            echo "🔄 Updating minor versions..."
+            pip-review --local --auto --verbose --minor || true
+            ;;
+          "patch")
+            echo "🔄 Updating patch versions..."
+            pip-review --local --auto --verbose --patch || true
+            ;;
+        esac
+        
+        # Compile new requirements
+        pip-compile --upgrade requirements.in -o requirements.txt || true
+        pip-compile --upgrade requirements-production.in -o requirements-production.txt || true
+        
+        # Show changes
+        echo "📋 Changes in requirements.txt:"
+        diff -u requirements.txt.backup requirements.txt || echo "No changes in requirements.txt"
+        
+        echo "📋 Changes in requirements-production.txt:"
+        diff -u requirements-production.txt.backup requirements-production.txt || echo "No changes in requirements-production.txt"
+    
+    - name: 🧪 Test updated dependencies
+      run: |
+        echo "🧪 Testing updated dependencies..."
+        
+        # Install updated dependencies
+        pip install -r requirements.txt
+        pip install -r requirements-production.txt
+        
+        # Run basic tests
+        python -c "import streamlit, fastapi, uvicorn, pandas, numpy, sklearn, plotly, shap; print('✅ All imports successful')"
+        
+        # Run API tests
+        python -c "
+import requests
+import subprocess
+import time
+import threading
+
+def start_api():
+    subprocess.run(['python', '-m', 'uvicorn', 'api.production_app:app', '--host', '0.0.0.0', '--port', '8000'], check=False)
+
+# Start API in background
+api_thread = threading.Thread(target=start_api)
+api_thread.daemon = True
+api_thread.start()
+
+# Wait for API to start
+time.sleep(10)
+
+# Test API
+try:
+    response = requests.get('http://localhost:8000/health', timeout=5)
+    print('✅ API health check passed')
+except Exception as e:
+    print(f'❌ API health check failed: {e}')
+    exit(1)
+"
+    
+    - name: 📋 Create Pull Request
+      if: github.event.inputs.create_pr != 'false'
+      uses: peter-evans/create-pull-request@v5
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+        commit-message: "🔄 chore: update dependencies (${{ matrix.update_type }} updates)"
+        title: "🔄 Dependency Update (${{ matrix.update_type }})"
+        body: |
+          ## 🔄 Dependency Update
+          
+          This PR updates dependencies based on ${{ matrix.update_type }} releases.
+          
+          ### 📋 Changes
+          - Updated Python dependencies
+          - Ran compatibility tests
+          - Verified API functionality
+          
+          ### 🧪 Testing
+          - [x] All imports successful
+          - [x] API health check passed
+          - [x] Basic functionality verified
+          
+          ### 📊 Review Checklist
+          - [ ] Review dependency changes
+          - [ ] Check for breaking changes
+          - [ ] Verify test suite passes
+          - [ ] Test application functionality
+          
+          ---
+          
+          🤖 This PR was created automatically by the dependency update workflow.
+        branch: "deps/update-${{ matrix.update_type }}-${{ github.run_number }}"
+        delete-branch: true
+        labels: |
+          dependencies
+          automated
+          ${{ matrix.update_type }}
+
+  # =================================================================
+  # License Compliance Check
+  # =================================================================
+  
+  license-check:
+    name: 📜 License Compliance Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pip-licenses
+    
+    - name: 📜 Check license compliance
+      run: |
+        echo "📜 Checking license compliance..."
+        
+        # Generate license report
+        pip-licenses --from=mixed --format=json > licenses.json
+        
+        # Check for problematic licenses
+        python << 'EOF'
+import json
+import sys
+
+with open('licenses.json', 'r') as f:
+    licenses = json.load(f)
+
+problematic_licenses = ['GPL', 'AGPL', 'LGPL', 'UNLICENSED']
+issues = []
+
+for package in licenses:
+    license_name = package.get('License', '').upper()
+    
+    if any(prob in license_name for prob in problematic_licenses):
+        issues.append(f"{package['Name']}: {license_name}")
+
+if issues:
+    print("❌ License compliance issues found:")
+    for issue in issues:
+        print(f"  - {issue}")
+    sys.exit(1)
+else:
+    print("✅ All licenses are compliant")
+EOF
+    
+    - name: 📤 Upload license report
+      uses: actions/upload-artifact@v3
+      with:
+        name: license-report
+        path: licenses.json
+        retention-days: 30
+
+  # =================================================================
+  # Dependency Health Report
+  # =================================================================
+  
+  health-report:
+    name: 📊 Dependency Health Report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [security-scan, check-outdated, license-check]
+    if: always()
+    
+    steps:
+    - name: 📥 Download artifacts
+      uses: actions/download-artifact@v3
+      with:
+        path: artifacts
+    
+    - name: 📊 Generate health report
+      run: |
+        echo "## 📊 Dependency Health Report" > health-report.md
+        echo "" >> health-report.md
+        echo "**Generated:** $(date)" >> health-report.md
+        echo "" >> health-report.md
+        
+        # Security status
+        if [ "${{ needs.security-scan.result }}" == "success" ]; then
+          echo "### 🔒 Security Status" >> health-report.md
+          echo "✅ No critical security vulnerabilities found" >> health-report.md
+          echo "" >> health-report.md
+        else
+          echo "### 🔒 Security Status" >> health-report.md
+          echo "❌ Security issues detected - see security reports" >> health-report.md
+          echo "" >> health-report.md
+        fi
+        
+        # Outdated dependencies
+        if [ -f "artifacts/outdated-dependencies/outdated.txt" ]; then
+          OUTDATED_COUNT=$(grep -c "is available" artifacts/outdated-dependencies/outdated.txt || echo "0")
+          echo "### 📋 Outdated Dependencies" >> health-report.md
+          echo "Found $OUTDATED_COUNT outdated packages" >> health-report.md
+          echo "" >> health-report.md
+          
+          if [ "$OUTDATED_COUNT" -gt 0 ]; then
+            echo "<details>" >> health-report.md
+            echo "<summary>View outdated packages</summary>" >> health-report.md
+            echo "" >> health-report.md
+            echo '```' >> health-report.md
+            cat artifacts/outdated-dependencies/outdated.txt >> health-report.md
+            echo '```' >> health-report.md
+            echo "</details>" >> health-report.md
+            echo "" >> health-report.md
+          fi
+        fi
+        
+        # License compliance
+        if [ "${{ needs.license-check.result }}" == "success" ]; then
+          echo "### 📜 License Compliance" >> health-report.md
+          echo "✅ All licenses are compliant" >> health-report.md
+          echo "" >> health-report.md
+        else
+          echo "### 📜 License Compliance" >> health-report.md
+          echo "❌ License compliance issues detected" >> health-report.md
+          echo "" >> health-report.md
+        fi
+        
+        # Recommendations
+        echo "### 💡 Recommendations" >> health-report.md
+        echo "" >> health-report.md
+        
+        if [ "${{ needs.security-scan.result }}" == "failure" ]; then
+          echo "- 🔒 Update dependencies to fix security vulnerabilities" >> health-report.md
+        fi
+        
+        if [ -f "artifacts/outdated-dependencies/outdated.txt" ]; then
+          OUTDATED_COUNT=$(grep -c "is available" artifacts/outdated-dependencies/outdated.txt || echo "0")
+          if [ "$OUTDATED_COUNT" -gt 5 ]; then
+            echo "- 📋 Consider updating outdated dependencies (found $OUTDATED_COUNT)" >> health-report.md
+          fi
+        fi
+        
+        if [ "${{ needs.license-check.result }}" == "success" ]; then
+          echo "- ✅ Continue monitoring license compliance" >> health-report.md
+        fi
+        
+        echo "" >> health-report.md
+        echo "---" >> health-report.md
+        echo "*Report generated by dependency management workflow*" >> health-report.md
+    
+    - name: 📤 Upload health report
+      uses: actions/upload-artifact@v3
+      with:
+        name: dependency-health-report
+        path: health-report.md
+        retention-days: 30
+    
+    - name: 📢 Create issue for health problems
+      if: |
+        needs.security-scan.result == 'failure' || 
+        needs.license-check.result == 'failure'
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          
+          let body = '';
+          try {
+            body = fs.readFileSync('health-report.md', 'utf8');
+          } catch (error) {
+            body = 'Could not generate health report';
+          }
+          
+          github.rest.issues.create({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            title: '📊 Dependency Health Issues Detected',
+            body: body,
+            labels: ['dependencies', 'health', 'maintenance']
+          });
+
+  # =================================================================
+  # Notify Results
+  # =================================================================
+  
+  notify:
+    name: 📢 Notify Results
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [security-scan, check-outdated, license-check]
+    if: always()
+    
+    steps:
+    - name: 📢 Summary
+      run: |
+        echo "## 📊 Dependency Management Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| 🔒 Security Scan | ${{ needs.security-scan.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 📋 Outdated Check | ${{ needs.check-outdated.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 📜 License Check | ${{ needs.license-check.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### 📋 Next Steps" >> $GITHUB_STEP_SUMMARY
+        echo "- Review security reports for vulnerabilities" >> $GITHUB_STEP_SUMMARY
+        echo "- Check outdated dependencies and update if needed" >> $GITHUB_STEP_SUMMARY
+        echo "- Monitor license compliance" >> $GITHUB_STEP_SUMMARY
+        echo "- View detailed reports in artifacts" >> $GITHUB_STEP_SUMMARY

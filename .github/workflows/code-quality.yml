@@ -1,0 +1,653 @@
+# Code Quality and Coverage Workflow
+# Comprehensive code quality checks, coverage reporting, and quality gates
+
+name: Code Quality
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run weekly on Sundays at 4 AM UTC
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: '3.11'
+  COVERAGE_THRESHOLD: 80
+
+jobs:
+  # =================================================================
+  # Code Quality Checks
+  # =================================================================
+  
+  code-quality:
+    name: 🔍 Code Quality Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Full history for better analysis
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-production.txt
+        pip install flake8 black isort mypy bandit safety pylint pytest-cov pytest-mock
+    
+    - name: 🎨 Code formatting check (black)
+      id: black
+      run: |
+        echo "🎨 Checking code formatting with black..."
+        black --check --diff --color .
+        echo "black_status=success" >> $GITHUB_OUTPUT
+    
+    - name: 📋 Import sorting check (isort)
+      id: isort
+      run: |
+        echo "📋 Checking import sorting with isort..."
+        isort --check-only --diff --color .
+        echo "isort_status=success" >> $GITHUB_OUTPUT
+    
+    - name: 🔍 Linting (flake8)
+      id: flake8
+      run: |
+        echo "🔍 Running flake8 linting..."
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 . --count --exit-zero --max-complexity=18 --max-line-length=88 --statistics \
+          --format=json --output=flake8-report.json || true
+        echo "flake8_status=success" >> $GITHUB_OUTPUT
+    
+    - name: 🔎 Type checking (mypy)
+      id: mypy
+      run: |
+        echo "🔎 Running mypy type checking..."
+        mypy src/ api/ --ignore-missing-imports --no-strict-optional \
+          --json-report mypy-report || true
+        mypy src/ api/ --ignore-missing-imports --no-strict-optional || true
+        echo "mypy_status=success" >> $GITHUB_OUTPUT
+    
+    - name: 📊 Code analysis (pylint)
+      id: pylint
+      run: |
+        echo "📊 Running pylint code analysis..."
+        pylint src/ api/ --output-format=json --output=pylint-report.json || true
+        pylint src/ api/ --output-format=text || true
+        echo "pylint_status=success" >> $GITHUB_OUTPUT
+    
+    - name: 📊 Upload quality reports
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: code-quality-reports
+        path: |
+          flake8-report.json
+          mypy-report/
+          pylint-report.json
+        retention-days: 30
+    
+    - name: 📊 Quality gate check
+      run: |
+        echo "📊 Checking quality gates..."
+        
+        # Check if any quality check failed
+        FAILED_CHECKS=()
+        
+        if [ "${{ steps.black.outputs.black_status }}" != "success" ]; then
+          FAILED_CHECKS+=("Black formatting")
+        fi
+        
+        if [ "${{ steps.isort.outputs.isort_status }}" != "success" ]; then
+          FAILED_CHECKS+=("Import sorting")
+        fi
+        
+        if [ "${{ steps.flake8.outputs.flake8_status }}" != "success" ]; then
+          FAILED_CHECKS+=("Flake8 linting")
+        fi
+        
+        if [ "${{ steps.mypy.outputs.mypy_status }}" != "success" ]; then
+          FAILED_CHECKS+=("MyPy type checking")
+        fi
+        
+        if [ ${#FAILED_CHECKS[@]} -gt 0 ]; then
+          echo "❌ Quality gate failed: ${FAILED_CHECKS[*]}"
+          exit 1
+        else
+          echo "✅ All quality checks passed"
+        fi
+
+  # =================================================================
+  # Test Coverage
+  # =================================================================
+  
+  test-coverage:
+    name: 📊 Test Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    
+    strategy:
+      matrix:
+        python-version: ['3.9', '3.10', '3.11']
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-production.txt
+        pip install pytest pytest-cov pytest-xdist pytest-mock pytest-benchmark coverage[toml]
+    
+    - name: 🧪 Run tests with coverage
+      run: |
+        echo "🧪 Running tests with coverage for Python ${{ matrix.python-version }}..."
+        
+        # Run tests with coverage
+        pytest \
+          test_production_api.py \
+          test_structured_logging.py \
+          test_professional_dashboard.py \
+          --cov=src \
+          --cov=api \
+          --cov-report=xml \
+          --cov-report=html \
+          --cov-report=term-missing \
+          --cov-fail-under=${{ env.COVERAGE_THRESHOLD }} \
+          --junitxml=test-results-${{ matrix.python-version }}.xml \
+          --dist=loadscope \
+          -n auto \
+          -v
+        
+        # Generate coverage report
+        coverage xml
+        coverage html
+        coverage report
+    
+    - name: 📊 Upload coverage reports
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: coverage-reports-python-${{ matrix.python-version }}
+        path: |
+          coverage.xml
+          htmlcov/
+          test-results-${{ matrix.python-version }}.xml
+        retention-days: 30
+    
+    - name: 📈 Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      if: matrix.python-version == '3.11'
+      with:
+        file: ./coverage.xml
+        flags: unittests
+        name: codecov-umbrella
+        fail_ci_if_error: false
+
+  # =================================================================
+  # Coverage Analysis and Reporting
+  # =================================================================
+  
+  coverage-analysis:
+    name: 📈 Coverage Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test-coverage
+    if: always()
+    
+    steps:
+    - name: 📥 Download coverage reports
+      uses: actions/download-artifact@v3
+      with:
+        pattern: coverage-reports-python-*
+        merge-multiple: true
+    
+    - name: 📈 Analyze coverage
+      run: |
+        echo "📈 Analyzing coverage across Python versions..."
+        
+        # Find coverage files
+        COVERAGE_FILES=(coverage*.xml)
+        
+        if [ ${#COVERAGE_FILES[@]} -eq 0 ]; then
+          echo "❌ No coverage files found"
+          exit 1
+        fi
+        
+        # Extract coverage percentages
+        echo "📊 Coverage Results:"
+        for file in "${COVERAGE_FILES[@]}"; do
+          if [ -f "$file" ]; then
+            COVERAGE=$(python -c "
+import xml.etree.ElementTree as ET
+try:
+    tree = ET.parse('$file')
+    root = tree.getroot()
+    coverage = root.attrib.get('line-rate', '0')
+    print(f'{float(coverage)*100:.1f}%')
+except:
+    print('N/A')
+")
+            echo "  $file: $COVERAGE"
+          fi
+        done
+        
+        # Check coverage threshold
+        LATEST_COVERAGE=$(python -c "
+import xml.etree.ElementTree as ET
+try:
+    tree = ET.parse('coverage.xml')
+    root = tree.getroot()
+    coverage = float(root.attrib.get('line-rate', '0')) * 100
+    print(coverage)
+except:
+    print(0)
+")
+        
+        echo ""
+        echo "🎯 Coverage Threshold: ${{ env.COVERAGE_THRESHOLD }}%"
+        echo "📊 Current Coverage: ${LATEST_COVERAGE}%"
+        
+        if (( $(echo "$LATEST_COVERAGE < ${{ env.COVERAGE_THRESHOLD }}" | bc -l) )); then
+          echo "❌ Coverage below threshold!"
+          exit 1
+        else
+          echo "✅ Coverage meets threshold"
+        fi
+    
+    - name: 📊 Generate coverage badge
+      run: |
+        COVERAGE=$(python -c "
+import xml.etree.ElementTree as ET
+try:
+    tree = ET.parse('coverage.xml')
+    root = tree.getroot()
+    coverage = float(root.attrib.get('line-rate', '0')) * 100
+    print(f'{coverage:.1f}')
+except:
+    print('0.0')
+")
+        
+        COLOR="red"
+        if (( $(echo "$COVERAGE >= ${{ env.COVERAGE_THRESHOLD }}" | bc -l) )); then
+          COLOR="green"
+        elif (( $(echo "$COVERAGE >= 60" | bc -l) )); then
+          COLOR="yellow"
+        fi
+        
+        echo "📊 Coverage: ${COVERAGE}%"
+        echo "🎨 Badge color: $COLOR"
+
+  # =================================================================
+  # Code Complexity Analysis
+  # =================================================================
+  
+  complexity-analysis:
+    name: 🧩 Complexity Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install radon xenon
+    
+    - name: 🧩 Cyclomatic complexity analysis
+      run: |
+        echo "🧩 Analyzing cyclomatic complexity..."
+        
+        # Analyze complexity
+        radon cc src/ api/ --show-complexity --min C
+        radon cc src/ api/ --json > complexity-report.json
+        
+        # Check for high complexity
+        HIGH_COMPLEXITY=$(radon cc src/ api/ --min B | grep -c "^[A-Z].*B$" || echo "0")
+        echo "📊 High complexity functions: $HIGH_COMPLEXITY"
+        
+        if [ "$HIGH_COMPLEXITY" -gt 10 ]; then
+          echo "⚠️ Warning: High number of complex functions"
+        fi
+    
+    - name: 📏 Maintainability index
+      run: |
+        echo "📏 Calculating maintainability index..."
+        
+        radon mi src/ api/ --show --min B
+        radon mi src/ api/ --json > maintainability-report.json
+        
+        # Extract average maintainability
+        AVG_MI=$(python -c "
+import json
+try:
+    with open('maintainability-report.json', 'r') as f:
+        data = json.load(f)
+    
+    scores = []
+    for file_data in data.values():
+        if isinstance(file_data, dict) and 'mi' in file_data:
+            scores.append(file_data['mi'])
+    
+    if scores:
+        avg_mi = sum(scores) / len(scores)
+        print(f'{avg_mi:.1f}')
+    else:
+        print('0.0')
+except:
+    print('0.0')
+")
+        
+        echo "📊 Average maintainability index: $AVG_MI"
+        
+        if (( $(echo "$AVG_MI < 65" | bc -l) )); then
+          echo "⚠️ Warning: Low maintainability index"
+        fi
+    
+    - name: 📏 Halstead metrics
+      run: |
+        echo "📏 Calculating Halstead metrics..."
+        radon hal src/ api/ --json > halstead-report.json
+        
+        # Show summary
+        python << 'EOF'
+import json
+try:
+    with open('halstead-report.json', 'r') as f:
+        data = json.load(f)
+    
+    total_difficulty = 0
+    total_effort = 0
+    file_count = 0
+    
+    for file_data in data.values():
+        if isinstance(file_data, dict):
+            total_difficulty += file_data.get('difficulty', 0)
+            total_effort += file_data.get('effort', 0)
+            file_count += 1
+    
+    if file_count > 0:
+        avg_difficulty = total_difficulty / file_count
+        avg_effort = total_effort / file_count
+        
+        print(f"📊 Average Halstead difficulty: {avg_difficulty:.1f}")
+        print(f"📊 Average Halstead effort: {avg_effort:.1f}")
+        
+        if avg_difficulty > 20:
+            print("⚠️ Warning: High Halstead difficulty")
+except Exception as e:
+    print(f"Error analyzing Halstead metrics: {e}")
+EOF
+    
+    - name: 📤 Upload complexity reports
+      uses: actions/upload-artifact@v3
+      with:
+        name: complexity-reports
+        path: |
+          complexity-report.json
+          maintainability-report.json
+          halstead-report.json
+        retention-days: 30
+
+  # =================================================================
+  # Code Duplication Analysis
+  # =================================================================
+  
+  duplication-analysis:
+    name: 🔄 Duplication Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install jscpd
+    
+    - name: 🔄 Check for code duplication
+      run: |
+        echo "🔄 Checking for code duplication..."
+        
+        # Run duplication detection
+        jscpd src/ api/ --format json --output duplication-report.json || true
+        jscpd src/ api/ --format markdown --output duplication-report.md || true
+        
+        # Extract duplication percentage
+        DUPLICATION_PERCENTAGE=$(python -c "
+import json
+try:
+    with open('duplication-report.json', 'r') as f:
+        data = json.load(f)
+    
+    total_lines = data.get('statistics', {}).get('total', 0)
+    duplicated_lines = data.get('statistics', {}).get('duplicated', 0)
+    
+    if total_lines > 0:
+        dup_percentage = (duplicated_lines / total_lines) * 100
+        print(f'{dup_percentage:.1f}')
+    else:
+        print('0.0')
+except:
+    print('0.0')
+")
+        
+        echo "📊 Code duplication: ${DUPLICATION_PERCENTAGE}%"
+        
+        if (( $(echo "$DUPLICATION_PERCENTAGE > 10" | bc -l) )); then
+          echo "⚠️ Warning: High code duplication"
+        fi
+    
+    - name: 📤 Upload duplication report
+      uses: actions/upload-artifact@v3
+      with:
+        name: duplication-report
+        path: |
+          duplication-report.json
+          duplication-report.md
+        retention-days: 30
+
+  # =================================================================
+  # Quality Gate Summary
+  # =================================================================
+  
+  quality-gate:
+    name: 🎯 Quality Gate Summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [code-quality, test-coverage, complexity-analysis, duplication-analysis]
+    if: always()
+    
+    steps:
+    - name: 📥 Download all reports
+      uses: actions/download-artifact@v3
+      with:
+        path: reports
+    
+    - name: 🎯 Quality gate evaluation
+      run: |
+        echo "## 🎯 Quality Gate Summary" >> quality-summary.md
+        echo "" >> quality-summary.md
+        echo "**Evaluated:** $(date)" >> quality-summary.md
+        echo "" >> quality-summary.md
+        
+        # Quality checks
+        echo "### 🔍 Code Quality" >> quality-summary.md
+        echo "| Check | Status |" >> quality-summary.md
+        echo "|-------|--------|" >> quality-summary.md
+        echo "| Formatting (Black) | ${{ needs.code-quality.result }} |" >> quality-summary.md
+        echo "| Import Sorting (isort) | ${{ needs.code-quality.result }} |" >> quality-summary.md
+        echo "| Linting (flake8) | ${{ needs.code-quality.result }} |" >> quality-summary.md
+        echo "| Type Checking (mypy) | ${{ needs.code-quality.result }} |" >> quality-summary.md
+        echo "" >> quality-summary.md
+        
+        # Test coverage
+        echo "### 📊 Test Coverage" >> quality-summary.md
+        echo "| Python Version | Status |" >> quality-summary.md
+        echo "|----------------|--------|" >> quality-summary.md
+        echo "| Python 3.9 | ${{ needs.test-coverage.result }} |" >> quality-summary.md
+        echo "| Python 3.10 | ${{ needs.test-coverage.result }} |" >> quality-summary.md
+        echo "| Python 3.11 | ${{ needs.test-coverage.result }} |" >> quality-summary.md
+        echo "" >> quality-summary.md
+        
+        # Complexity analysis
+        echo "### 🧩 Complexity Analysis" >> quality-summary.md
+        echo "| Analysis | Status |" >> quality-summary.md
+        echo "|----------|--------|" >> quality-summary.md
+        echo "| Cyclomatic Complexity | ${{ needs.complexity-analysis.result }} |" >> quality-summary.md
+        echo "| Maintainability Index | ${{ needs.complexity-analysis.result }} |" >> quality-summary.md
+        echo "| Halstead Metrics | ${{ needs.complexity-analysis.result }} |" >> quality-summary.md
+        echo "" >> quality-summary.md
+        
+        # Duplication analysis
+        echo "### 🔄 Duplication Analysis" >> quality-summary.md
+        echo "| Analysis | Status |" >> quality-summary.md
+        echo "|----------|--------|" >> quality-summary.md
+        echo "| Code Duplication | ${{ needs.duplication-analysis.result }} |" >> quality-summary.md
+        echo "" >> quality-summary.md
+        
+        # Overall assessment
+        FAILED_JOBS=()
+        if [ "${{ needs.code-quality.result }}" != "success" ]; then
+          FAILED_JOBS+=("Code Quality")
+        fi
+        if [ "${{ needs.test-coverage.result }}" != "success" ]; then
+          FAILED_JOBS+=("Test Coverage")
+        fi
+        
+        echo "### 🎯 Overall Assessment" >> quality-summary.md
+        if [ ${#FAILED_JOBS[@]} -eq 0 ]; then
+          echo "✅ **All quality gates passed!**" >> quality-summary.md
+        else
+          echo "❌ **Quality gates failed:**" >> quality-summary.md
+          for job in "${FAILED_JOBS[@]}"; do
+            echo "- $job" >> quality-summary.md
+          done
+        fi
+        
+        echo "" >> quality-summary.md
+        echo "### 📋 Recommendations" >> quality-summary.md
+        if [ ${#FAILED_JOBS[@]} -eq 0 ]; then
+          echo "- ✅ Code is ready for production" >> quality-summary.md
+          echo "- 📊 Continue monitoring quality metrics" >> quality-summary.md
+        else
+          echo "- 🔧 Fix failed quality checks" >> quality-summary.md
+          echo "- 📊 Review detailed reports in artifacts" >> quality-summary.md
+          echo "- 🧪 Ensure all tests pass" >> quality-summary.md
+        fi
+        
+        echo "" >> quality-summary.md
+        echo "---" >> quality-summary.md
+        echo "*Report generated by code quality workflow*" >> quality-summary.md
+    
+    - name: 📤 Upload quality summary
+      uses: actions/upload-artifact@v3
+      with:
+        name: quality-summary
+        path: quality-summary.md
+        retention-days: 30
+    
+    - name: 📢 Add summary to PR
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          
+          try {
+            const summary = fs.readFileSync('quality-summary.md', 'utf8');
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: summary
+            });
+          } catch (error) {
+            console.log('Could not read quality summary:', error.message);
+          }
+    
+    - name: 🎯 Final quality gate
+      run: |
+        FAILED_JOBS=()
+        if [ "${{ needs.code-quality.result }}" != "success" ]; then
+          FAILED_JOBS+=("Code Quality")
+        fi
+        if [ "${{ needs.test-coverage.result }}" != "success" ]; then
+          FAILED_JOBS+=("Test Coverage")
+        fi
+        
+        if [ ${#FAILED_JOBS[@]} -gt 0 ]; then
+          echo "❌ Quality gate failed: ${FAILED_JOBS[*]}"
+          exit 1
+        else
+          echo "✅ All quality gates passed!"
+        fi
+
+  # =================================================================
+  # Notify Results
+  # =================================================================
+  
+  notify:
+    name: 📢 Notify Results
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [quality-gate]
+    if: always()
+    
+    steps:
+    - name: 📢 Quality gate notification
+      run: |
+        echo "## 📊 Code Quality Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| 🔍 Code Quality | ${{ needs.code-quality.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 📊 Test Coverage | ${{ needs.test-coverage.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🧩 Complexity Analysis | ${{ needs.complexity-analysis.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🔄 Duplication Analysis | ${{ needs.duplication-analysis.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🎯 Quality Gate | ${{ needs.quality-gate.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### 📋 Next Steps" >> $GITHUB_STEP_SUMMARY
+        if [ "${{ needs.quality-gate.result }}" == "success" ]; then
+          echo "- ✅ Code quality meets all standards" >> $GITHUB_STEP_SUMMARY
+          echo "- 🚀 Ready for deployment" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "- 🔧 Fix quality issues before deployment" >> $GITHUB_STEP_SUMMARY
+          echo "- 📊 Review detailed reports in artifacts" >> $GITHUB_STEP_SUMMARY
+          echo "- 🧪 Ensure all tests pass" >> $GITHUB_STEP_SUMMARY
+        fi

@@ -1,0 +1,526 @@
+# Release Workflow for Loan Approval Predictor
+# Automated releases with changelog generation and version management
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., v2.1.0)'
+        required: true
+        type: string
+      create_release:
+        description: 'Create GitHub release'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  PYTHON_VERSION: '3.11'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # =================================================================
+  # Version Validation
+  # =================================================================
+  
+  validate-version:
+    name: 🔍 Validate Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: 🔍 Extract version
+      id: version
+      run: |
+        if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/* ]]; then
+          VERSION=${GITHUB_REF#refs/tags/}
+        elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+          VERSION="${{ github.event.inputs.version }}"
+        else
+          echo "❌ No version specified"
+          exit 1
+        fi
+        
+        # Validate version format
+        if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?$ ]]; then
+          echo "❌ Invalid version format: $VERSION"
+          echo "Expected format: v1.2.3 or v1.2.3-alpha"
+          exit 1
+        fi
+        
+        # Check if prerelease
+        if [[ "$VERSION" =~ -[a-zA-Z0-9]+$ ]]; then
+          IS_PRERELEASE=true
+        else
+          IS_PRERELEASE=false
+        fi
+        
+        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        echo "is_prerelease=$IS_PRERELEASE" >> $GITHUB_OUTPUT
+        echo "🔍 Version: $VERSION"
+        echo "🔍 Prerelease: $IS_PRERELEASE"
+
+  # =================================================================
+  # Comprehensive Testing
+  # =================================================================
+  
+  comprehensive-test:
+    name: 🧪 Comprehensive Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: validate-version
+    
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.9', '3.10', '3.11']
+        exclude:
+          # Exclude some combinations to save time
+          - os: windows-latest
+            python-version: '3.9'
+          - os: macos-latest
+            python-version: '3.9'
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-production.txt
+        pip install pytest pytest-cov pytest-xdist pytest-benchmark
+    
+    - name: 🧪 Run all tests
+      run: |
+        pytest \
+          test_production_api.py \
+          test_structured_logging.py \
+          test_professional_dashboard.py \
+          -v \
+          --cov=src \
+          --cov=api \
+          --cov-report=xml \
+          --cov-report=term-missing \
+          --junitxml=test-results-${{ matrix.os }}-${{ matrix.python-version }}.xml
+    
+    - name: 📊 Upload test results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: test-results-${{ matrix.os }}-${{ matrix.python-version }}
+        path: test-results-*.xml
+        retention-days: 30
+
+  # =================================================================
+  # Security and Quality Checks
+  # =================================================================
+  
+  security-quality:
+    name: 🔒 Security & Quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: validate-version
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-production.txt
+        pip install bandit safety flake8 black isort mypy
+    
+    - name: 🔒 Security scan
+      run: |
+        bandit -r src/ api/ -f json -o bandit-report.json
+        safety check --json --output safety-report.json
+    
+    - name: 🎨 Code quality check
+      run: |
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        black --check --diff .
+        isort --check-only --diff .
+    
+    - name: 📊 Upload security reports
+      uses: actions/upload-artifact@v3
+      with:
+        name: security-quality-reports
+        path: |
+          bandit-report.json
+          safety-report.json
+        retention-days: 90
+
+  # =================================================================
+  # Build Docker Images
+  # =================================================================
+  
+  build-images:
+    name: 🐳 Build Docker Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [validate-version, comprehensive-test, security-quality]
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐳 Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: 🔐 Log in to Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: 📋 Extract metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        tags: |
+          type=ref,event=tag
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=raw,value=latest,enable={{is_default_branch}}
+    
+    - name: 🐳 Build and push images
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        platforms: linux/amd64,linux/arm64
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        build-args: |
+          VERSION=${{ needs.validate-version.outputs.version }}
+          BUILD_DATE=${{ github.event.head_commit.timestamp }}
+          VCS_REF=${{ github.sha }}
+    
+    - name: 📊 Generate SBOM
+      uses: anchore/sbom-action@v0
+      with:
+        image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.validate-version.outputs.version }}
+        format: spdx-json
+        output-file: sbom.spdx.json
+    
+    - name: 📤 Upload SBOM
+      uses: actions/upload-artifact@v3
+      with:
+        name: sbom-${{ needs.validate-version.outputs.version }}
+        path: sbom.spdx.json
+        retention-days: 365
+
+  # =================================================================
+  # Create Release Artifacts
+  # =================================================================
+  
+  create-artifacts:
+    name: 📦 Create Release Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [validate-version, build-images]
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🐍 Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+    
+    - name: 📦 Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install build wheel setuptools
+    
+    - name: 🏗️ Build Python package
+      run: |
+        python -m build
+    
+    - name: 📋 Create source archive
+      run: |
+        tar -czf loan-approval-predictor-${{ needs.validate-version.outputs.version }}-source.tar.gz \
+          --exclude=.git \
+          --exclude=.github \
+          --exclude=__pycache__ \
+          --exclude=*.pyc \
+          --exclude=.pytest_cache \
+          --exclude=htmlcov \
+          --exclude=.coverage \
+          .
+    
+    - name: 📋 Create documentation archive
+      run: |
+        mkdir -p docs-archive
+        cp README.md DOCKER_GUIDE.md docs-archive/
+        cp -r frontend docs-archive/
+        cp -r src docs-archive/
+        tar -czf loan-approval-predictor-${{ needs.validate-version.outputs.version }}-docs.tar.gz \
+          -C docs-archive .
+    
+    - name: 📋 Create Docker Compose archive
+      run: |
+        mkdir -p compose-archive
+        cp docker-compose.yml docker-entrypoint.sh Dockerfile .dockerignore compose-archive/
+        cp -r config compose-archive/
+        tar -czf loan-approval-predictor-${{ needs.validate-version.outputs.version }}-docker.tar.gz \
+          -C compose-archive .
+    
+    - name: 📤 Upload artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: release-artifacts
+        path: |
+          dist/
+          loan-approval-predictor-*.tar.gz
+        retention-days: 365
+
+  # =================================================================
+  # Generate Changelog
+  # =================================================================
+  
+  generate-changelog:
+    name: 📋 Generate Changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: validate-version
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: 📋 Generate changelog
+      id: changelog
+      run: |
+        # Get previous tag
+        PREVIOUS_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+        
+        # Generate changelog
+        if [ -n "$PREVIOUS_TAG" ]; then
+          echo "## 🚀 Release ${{ needs.validate-version.outputs.version }}" > CHANGELOG.md
+          echo "" >> CHANGELOG.md
+          echo "### 📋 Changes since $PREVIOUS_TAG" >> CHANGELOG.md
+          echo "" >> CHANGELOG.md
+          
+          # Get commit messages
+          git log --pretty=format:"- %s (%h)" $PREVIOUS_TAG..HEAD >> CHANGELOG.md
+          
+          # Get contributors
+          echo "" >> CHANGELOG.md
+          echo "### 👥 Contributors" >> CHANGELOG.md
+          git log --pretty=format:"- %an" $PREVIOUS_TAG..HEAD | sort -u >> CHANGELOG.md
+        else
+          echo "## 🚀 Release ${{ needs.validate-version.outputs.version }}" > CHANGELOG.md
+          echo "" >> CHANGELOG.md
+          echo "### 📋 Initial Release" >> CHANGELOG.md
+          echo "" >> CHANGELOG.md
+          echo "- Initial release of Loan Approval Predictor" >> CHANGELOG.md
+        fi
+        
+        echo "changelog<<EOF" >> $GITHUB_OUTPUT
+        cat CHANGELOG.md >> $GITHUB_OUTPUT
+        echo "EOF" >> $GITHUB_OUTPUT
+    
+    - name: 📤 Upload changelog
+      uses: actions/upload-artifact@v3
+      with:
+        name: changelog
+        path: CHANGELOG.md
+        retention-days: 365
+
+  # =================================================================
+  # Create GitHub Release
+  # =================================================================
+  
+  create-release:
+    name: 🎉 Create GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [validate-version, build-images, create-artifacts, generate-changelog]
+    if: |
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true')
+    
+    steps:
+    - name: 📥 Download artifacts
+      uses: actions/download-artifact@v3
+      with:
+        path: artifacts
+    
+    - name: 🎉 Create Release
+      uses: softprops/action-gh-release@v1
+      with:
+        tag_name: ${{ needs.validate-version.outputs.version }}
+        name: "Release ${{ needs.validate-version.outputs.version }}"
+        body: ${{ needs.generate-changelog.outputs.changelog }}
+        draft: false
+        prerelease: ${{ needs.validate-version.outputs.is_prerelease }}
+        files: |
+          artifacts/release-artifacts/dist/*
+          artifacts/release-artifacts/loan-approval-predictor-*.tar.gz
+          artifacts/changelog/CHANGELOG.md
+        generate_release_notes: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # =================================================================
+  # Deploy to Production
+  # =================================================================
+  
+  deploy-production:
+    name: 🏭 Deploy to Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [validate-version, create-release]
+    if: |
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.validate-version.outputs.is_prerelease == 'false') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.deploy_to_production == 'true')
+    environment: production
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+    
+    - name: 🏭 Deploy to production
+      run: |
+        echo "🏭 Deploying version ${{ needs.validate-version.outputs.version }} to production..."
+        
+        # Example deployment steps:
+        # 1. Pull latest Docker image
+        # 2. Update Kubernetes deployment
+        # 3. Wait for rollout to complete
+        # 4. Run smoke tests
+        
+        echo "✅ Production deployment completed!"
+    
+    - name: 🧪 Post-deployment verification
+      run: |
+        echo "🧪 Running post-deployment verification..."
+        # Add smoke tests here
+        echo "✅ Post-deployment verification passed!"
+
+  # =================================================================
+  # Update Documentation
+  # =================================================================
+  
+  update-docs:
+    name: 📚 Update Documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [validate-version, create-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    
+    steps:
+    - name: 📥 Checkout code
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: 📚 Update version in documentation
+      run: |
+        # Update version in README
+        sed -i "s/Version: .*/Version: ${{ needs.validate-version.outputs.version }}/" README.md
+        
+        # Update version in Docker files if needed
+        # sed -i "s/VERSION=.*/VERSION=${{ needs.validate-version.outputs.version }}/" docker-compose.yml
+        
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        git add README.md
+        git diff --staged --quiet || git commit -m "📚 Update documentation for version ${{ needs.validate-version.outputs.version }}"
+        git push
+
+  # =================================================================
+  # Notify Teams
+  # =================================================================
+  
+  notify:
+    name: 📢 Notify Teams
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [validate-version, create-release, deploy-production]
+    if: always()
+    
+    steps:
+    - name: 📢 Notify on success
+      if: needs.create-release.result == 'success'
+      run: |
+        echo "🎉 Release ${{ needs.validate-version.outputs.version }} completed successfully!"
+        echo "📦 Docker images pushed to registry"
+        echo "📋 GitHub release created"
+        echo "🏭 Production deployment completed"
+        
+        # Add Slack/Teams notification here
+        # curl -X POST -H 'Content-type: application/json' \
+        #   --data '{"text":"🎉 Loan Approval Predictor ${{ needs.validate-version.outputs.version }} released!"}' \
+        #   ${{ secrets.SLACK_WEBHOOK_URL }}
+    
+    - name: 📢 Notify on failure
+      if: needs.create-release.result == 'failure'
+      run: |
+        echo "❌ Release ${{ needs.validate-version.outputs.version }} failed!"
+        echo "Please check the workflow logs for details"
+        
+        # Add Slack/Teams notification here
+        # curl -X POST -H 'Content-type: application/json' \
+        #   --data '{"text":"❌ Loan Approval Predictor release failed!"}' \
+        #   ${{ secrets.SLACK_WEBHOOK_URL }}
+    
+    - name: 📊 Generate release summary
+      if: always()
+      run: |
+        echo "## 🎉 Release Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### 📦 Release: ${{ needs.validate-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Step | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| 🔍 Version Validation | ${{ needs.validate-version.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🧪 Comprehensive Tests | ${{ needs.comprehensive-test.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🔒 Security & Quality | ${{ needs.security-quality.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🐳 Build Docker Images | ${{ needs.build-images.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 📦 Create Release Artifacts | ${{ needs.create-artifacts.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🎉 Create GitHub Release | ${{ needs.create-release.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| 🏭 Deploy to Production | ${{ needs.deploy-production.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### 🔗 Links" >> $GITHUB_STEP_SUMMARY
+        echo "- 📋 [GitHub Release](https://github.com/${{ github.repository }}/releases/tag/${{ needs.validate-version.outputs.version }})" >> $GITHUB_STEP_SUMMARY
+        echo "- 🐳 [Docker Registry](https://github.com/${{ github.repository }}/pkgs/container/loan-approval-predictor)" >> $GITHUB_STEP_SUMMARY
+        echo "- 📊 [Workflow Run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY

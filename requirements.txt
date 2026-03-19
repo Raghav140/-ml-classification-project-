@@ -1,0 +1,96 @@
+# Core ML Libraries
+numpy==1.24.3
+pandas==2.0.3
+scikit-learn==1.3.0
+matplotlib==3.7.1
+seaborn==0.12.2
+joblib==1.3.1
+
+# API Framework
+fastapi==0.101.0
+uvicorn==0.23.2
+pydantic==2.1.1
+python-multipart==0.0.6
+
+# Frontend
+streamlit==1.25.0
+plotly==5.15.0
+PyYAML==6.0.1
+
+# ML Models
+xgboost==1.7.6
+lightgbm==3.3.5
+
+# Explainability
+shap==0.41.0
+lime==0.2.0.1
+
+# Data Processing
+requests==2.31.0
+scipy==1.11.1
+tabulate==0.9.0
+imbalanced-learn==0.11.0
+
+# Enhanced Frontend Dependencies (working versions)
+streamlit-extras==0.3.5
+streamlit-aggrid==0.3.4
+streamlit-plotly-events==0.0.6
+streamlit-authenticator==0.2.3
+streamlit-option-menu==0.3.6
+
+# Data Visualization
+wordcloud==1.9.2
+networkx==3.1
+dash==2.14.1
+dash-bootstrap-components==1.5.0
+altair==5.1.1
+
+# Performance and Caching
+redis==4.6.0
+cachetools==5.3.1
+
+# Security
+cryptography==41.0.4
+passlib==1.7.4
+bcrypt==4.0.1
+
+# Database
+sqlalchemy==2.0.20
+alembic==1.12.0
+
+# File Processing
+pillow==9.5.0
+openpyxl==3.1.2
+xlsxwriter==3.1.9
+
+# Monitoring and Logging
+loguru==0.7.2
+structlog==23.1.0
+
+# Testing
+pytest==7.4.2
+pytest-cov==4.1.0
+black==23.7.0
+flake8==6.0.0
+isort==5.12.0
+
+# Utilities
+python-dotenv==1.0.0
+click==8.1.7
+tqdm==4.66.1
+rich==13.5.2
+typer==0.9.0
+
+# ML Engineering & MLOps
+mlflow==2.7.1
+optuna==3.3.0
+
+# System Monitoring
+psutil==5.9.5
+
+# Pydantic Settings
+pydantic-settings==2.0.3
+
+# Type Checking
+types-PyYAML==6.0.12.12
+types-requests==2.31.0.10
